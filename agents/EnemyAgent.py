@@ -72,7 +72,10 @@ class Enemy:
 
         # Si está muy cerca, baja la vida del jugador
         if distance <= 0.4:
-            self.agent.update_health(-10 * dt)
+            self.agent.update_health(-2.5 * dt)
 
         return Task.cont
+    
+    def getPos(self):
+        return self.model.getPos()
 

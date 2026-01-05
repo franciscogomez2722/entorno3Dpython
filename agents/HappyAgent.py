@@ -2,17 +2,31 @@ from panda3d.core import Vec4
 from direct.gui.DirectGui import DirectWaitBar
 from direct.task import Task
 import numpy as np
+from direct.gui.OnscreenText import OnscreenText
 
 class HappyAgent:
     """Agente rosa que se alegra al consumir esferas azules."""
 
-    def __init__(self, render, loader, taskMgr, apples, start_pos=(1, 1, 0.3), speed=1.5):
+    def __init__(self, render, loader, taskMgr, apples, main_agent, start_pos=(1, 1, 0.3), speed=1.5):
         """Inicializa el agente feliz."""
         self.render = render
         self.loader = loader
         self.taskMgr = taskMgr
         self.apples = apples
         self.speed = speed
+        self.main_agent = main_agent
+
+
+        # Contador de puntos
+        self.points = 0
+
+        self.points_text = OnscreenText(
+            text=f"Points: {self.points}",
+            pos=(0.8, 0.75),    # (x, y)
+            scale=0.05,
+            fg=(1, 1, 0, 1),   # color amarillo
+            shadow=(0, 0, 0, 1)
+        )
 
         # -------------------------------
         # Modelo del agente
@@ -39,7 +53,7 @@ class HappyAgent:
         self.joy_bar = DirectWaitBar(
             text="Satisfaction",
             value=self.joy,
-            range=100,
+            range=90,
             pos=(0.8, 0, 0.84),
             scale=0.3,
             barColor=(1, 0, 1, 1)
@@ -49,6 +63,7 @@ class HappyAgent:
         # Tareas
         # -------------------------------
         self.taskMgr.add(self.happy_behavior_task, "happy_behavior_task")
+        
 
     # -------------------------------
     # Comportamiento principal
@@ -61,15 +76,25 @@ class HappyAgent:
             color = apple.getColor()
 
             # Detecta bolas azules
-            if color.almostEqual(Vec4(0, 0, 1, 1), 0.1):
+            if color.almostEqual(Vec4(0, 0, 1, 1), 0.1) or color.almostEqual(Vec4(1, 1, 0, 1), 0.1):
                 distance = (apple.getPos() - agent_pos).length()
 
                 # Si está cerca, consumirla
-                if distance < 0.6:
+                if distance < .9:
                     self.taskMgr.add(self._consume_animation(apple), f"consume_{id(apple)}")
                     self.apples.remove(apple)
-                    self.joy = min(100, self.joy + 10)
-                    self.joy_bar["value"] = self.joy
+                    self.joy += 10
+
+                if self.joy >= 90:
+                    self.joy = 0
+                    self.points += 1
+                    self.points_text.setText(f"Points: {self.points}")
+                    # ---- Trigger para calcular energía gastada ----
+                    if self.main_agent is not None:
+                        self.main_agent.calculteEnergySpendForPoint()
+
+                self.joy_bar["value"] = self.joy
+
 
         return Task.cont
 

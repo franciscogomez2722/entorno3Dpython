@@ -39,6 +39,7 @@ class ChessEnvironment(ShowBase):
     def __init__(self):
         super().__init__()
 
+
         self.disableMouse()
         self.apples = []
 
@@ -97,6 +98,26 @@ class ChessEnvironment(ShowBase):
 
         self.ultimo_json_foco = None
 
+        #Threshold active
+        self.thresholdsTextHead = OnscreenText(
+            text="",
+            pos=(0, .90),      # centro de la pantalla
+            scale=0.05,
+            fg=(1, 1, 0, 1),    # color blanco
+            align=TextNode.ACenter,
+            mayChange=True   # permite actualizar el texto dinámicamente
+        )
+
+        #Threshold active
+        self.active_thresholds_text = OnscreenText(
+            text="",
+            pos=(0, .85),      # centro de la pantalla
+            scale=0.05,
+            fg=(1,1,1,1),    # color blanco
+            align=TextNode.ACenter,
+            mayChange=True   # permite actualizar el texto dinámicamente
+        )
+
         
         self.agent = Agent(
             render=self.render,
@@ -111,7 +132,7 @@ class ChessEnvironment(ShowBase):
         self.enemy = Enemy(self.render, self.loader, self.taskMgr, self.agent, enemy_speed=.7)
 
         # Agente rosa (feliz)
-        self.happy_agent = HappyAgent(self.render, self.loader, self.taskMgr, self.apples)
+        self.happy_agent = HappyAgent(self.render, self.loader, self.taskMgr, self.apples, self.agent)
 
 
         # Cámara principal (vista superior) 
@@ -189,8 +210,65 @@ class ChessEnvironment(ShowBase):
         self.accept("1", self.add_apple, [Vec4(1, 0, 0, 1),"1"])  # manzana rojo
         self.accept("2", self.add_apple, [Vec4(0, 1, 0, 1),"1"])  # manzana verde
         self.accept("3", self.add_apple, [Vec4(0, 0, 1, 1),"1"])  # manzana azul
-        self.accept("4", self.add_apple, [Vec4(0, 0, 1, 1),"2"])  # veneno
+        self.accept("4", self.add_apple, [Vec4(1, 1, 0, 1),"1"])  # manzana amarilla
+        self.accept("5", self.add_apple, [Vec4(0, 0, 0, 1),"1"])  # veneno
+        self.accept("6", self.add_apple, [Vec4(0, 0, 1, 1),"2"])  # veneno
         self.accept("0", lambda: self.handle_drop_blue_ball())
+
+        # ===============================
+        # LOG DE UMBRALES Y ENERGÍA
+        # ===============================
+        self.log_dir = "logs"
+        os.makedirs(self.log_dir, exist_ok=True)
+
+        self.threshold_log_path = os.path.join(self.log_dir, "thresholds_log.csv")
+        self.threshold_log_json = os.path.join(self.log_dir, "thresholds_log.json")
+
+        self.threshold_history = []
+        self.start_time = time.time()
+
+        # Crear CSV con encabezado
+        if not os.path.exists(self.threshold_log_path):
+            with open(self.threshold_log_path, "w") as f:
+                f.write("time,red,green,blue,yellow,energy\n")
+
+        self.taskMgr.doMethodLater(1.0, self.periodic_log, "periodic_log")
+
+    def periodic_log(self, task):
+        self.log_threshold_state()
+        return task.again
+
+
+    def log_threshold_state(self):
+        """Guarda el estado actual de los umbrales y la energía."""
+
+        t = time.time() - self.start_time
+
+        def get_priority(color):
+            return float(self.defaultThresholds.get(color, {}).get("priority", 0.0))
+
+        state = {
+            "time": t,
+            "red": get_priority("red"),
+            "green": get_priority("green"),
+            "blue": get_priority("blue"),
+            "yellow": get_priority("yellow"),
+            "energy": self.agent.energy
+        }
+
+        # Guardar en memoria
+        self.threshold_history.append(state)
+
+        # Guardar en CSV
+        with open(self.threshold_log_path, "a") as f:
+            f.write(
+                f"{t},{state['red']},{state['green']},"
+                f"{state['blue']},{state['yellow']},{state['energy']}\n"
+            )
+
+        # Guardar en JSON
+        with open(self.threshold_log_json, "w") as f:
+            json.dump(self.threshold_history, f, indent=2)
 
 
     def update_focus_task(self, task):
@@ -251,7 +329,6 @@ class ChessEnvironment(ShowBase):
         top = color_items[:self.numThresholds]
         # Ejemplo: [('red', {...}), ('green', {...})]
         # -------------------------------
-
         # -------------------------------
         # 3. Crear máscara global con los 2 colores principales
         # -------------------------------
@@ -295,8 +372,77 @@ class ChessEnvironment(ShowBase):
                 combined[color_visuals[name] > 0] = [255, 255, 0]
             elif name == "orange":
                 combined[color_visuals[name] > 0] = [255, 165, 0]
-            
 
+        # -------------------------------
+        # 6. Encontrar el mejor objeto basado en prioridad
+        # -------------------------------
+        mejor_objeto = None  # guardará dict con info del mejor
+
+        for name, cfg in top:
+            
+            # Obtener máscara para este color
+            if "bajo1" in cfg:
+                m1 = cv2.inRange(hsv, np.array(cfg["bajo1"]), np.array(cfg["alto1"]))
+                m2 = cv2.inRange(hsv, np.array(cfg["bajo2"]), np.array(cfg["alto2"]))
+                mask = m1 | m2
+            else:
+                mask = cv2.inRange(hsv, np.array(cfg["bajo"]), np.array(cfg["alto"]))
+
+            # Contornos para este color
+            contornos, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if not contornos:
+                continue
+
+            # Contorno más grande de este color
+            c = max(contornos, key=cv2.contourArea)
+            area = cv2.contourArea(c)
+            (x, y), radio = cv2.minEnclosingCircle(c)
+
+            if radio <= 5: 
+                continue  # ignorar ruido
+                
+            prioridad_color = float(cfg["priority"])
+            
+            # Guardar candidato de este color
+            candidato = {
+                "x": int(x),
+                "y": int(y),
+                "radio": radio,
+                "area": area,
+                "color": name,
+                "priority": prioridad_color
+            }
+
+            # Selección del mejor:
+            # 1. prioridad mayor
+            # 2. si prioridades iguales → área mayor
+            if (mejor_objeto is None or
+                candidato["priority"] > mejor_objeto["priority"] or
+                (candidato["priority"] == mejor_objeto["priority"] and 
+                candidato["area"] > mejor_objeto["area"])):
+                
+                mejor_objeto = candidato
+
+
+        # -------------------------------
+        # 6B. Dibujar foco si se detectó algo
+        # -------------------------------
+        if mejor_objeto is not None:
+            cx, cy = mejor_objeto["x"], mejor_objeto["y"]
+            radio = int(mejor_objeto["radio"])
+
+            cv2.circle(combined, (cx, cy), radio, (0, 255, 0), 2)
+
+            info_objeto.update({
+                "x": cx,
+                "y": cy,
+                "radio": radio,
+                "color": mejor_objeto["color"],
+                "priority": mejor_objeto["priority"]
+            })
+
+            
+        '''
         # -------------------------------
         # 6. Encontrar el objeto más grande entre los 2 colores principales
         # -------------------------------
@@ -325,11 +471,11 @@ class ChessEnvironment(ShowBase):
                 info_objeto["color"] = color_detectado
                 # Asignar prioridad (usar 0.0 si no se detectó color)
                 info_objeto["priority"] = color_priorities.get(color_detectado, 0.0)
-
+                
 
                 # Foco atencional
                 cv2.circle(combined, (cx, cy), int(radio), (0, 255, 0), 2)
-
+                '''
                 
         # -------------------------------
         # 7. Mostrar
@@ -389,11 +535,52 @@ class ChessEnvironment(ShowBase):
             # Obtener nueva fecha de modificación
             mtime = os.path.getmtime(self.thresholds_path)
 
-            # Si cambió, recargar archivo
+            ''' Si cambió, recargar archivo
             if mtime != self.last_thresholds_mtime:
                 print("\n Detectado cambio en thresholds.json recargando...\n")
                 self.reload_thresholds(self.thresholds_path)
                 self.last_thresholds_mtime = mtime
+            '''
+            if mtime != self.last_thresholds_mtime:
+                print("\n Detectado cambio en thresholds.json recargando...\n")
+                self.reload_thresholds(self.thresholds_path)
+                self.last_thresholds_mtime = mtime
+
+                # ⬇⬇⬇ REGISTRAR CAMBIO ⬇⬇⬇
+                self.log_threshold_state()
+
+            with open(self.thresholds_path, "r") as f:
+            
+                data = json.load(f)
+
+            # Leer cuántos thresholds están activos
+            nactive = int(data["numElementRelevant"]["num"])
+            self.thresholdsTextHead.setText("Active Thresholds: "+str(nactive))
+            n = 4
+
+            # Obtener todas las claves (excepto las especiales)
+            candidates = [
+                (name, float(info["priority"]))
+                for name, info in data.items()
+                if name not in ["numElementRelevant", "default"]
+            ]
+
+            # Ordenar por prioridad (descendente)
+            candidates.sort(key=lambda x: x[1], reverse=True)
+
+            # Tomar los n thresholds más importantes
+            active = candidates[:n]
+            lines = []
+            # Preparar texto para pantalla
+            for name, prio in active:
+                lines.append(f"{name}  (priority: {prio})")
+
+            final_text = "\n".join(lines)
+
+            # Mostrar en pantalla
+            if hasattr(self, "active_thresholds_text"):
+                self.active_thresholds_text.setText(final_text)
+
 
         except Exception as e:
             print(f"Error revisando cambios en thresholds: {e}")
@@ -412,7 +599,7 @@ class ChessEnvironment(ShowBase):
         Saliencia bottom-up estilo humano:
         - Contraste (bordes fuertes)
         - Rareza de color
-        - Agrupación (Gestalt)
+        - Agrupación (Gestalt): El cerebro tiende a agrupar elementos visuales que parecen pertenecer juntosa un conjunto
         """
 
         # ----------------------------
@@ -488,6 +675,25 @@ class ChessEnvironment(ShowBase):
         cx = region_top["x"] + region_size // 2
         cy = region_top["y"] + region_size // 2
 
+        # ----------------------------
+        # 5.1. Obtener el color (RGB) de la región más saliente
+        # ----------------------------
+        x0 = region_top["x"]
+        y0 = region_top["y"]
+
+        region_block = frame[y0:y0+region_size, x0:x0+region_size]
+
+        # Reducir resolución del bloque para acelerar el conteo
+        small = cv2.resize(region_block, (8, 8), interpolation=cv2.INTER_AREA)
+        pixels = small.reshape(-1, 3)
+
+        # Convertir a enteros
+        pixels = pixels.astype(int)
+
+        # Contar frecuencia de colores
+        unique, counts = np.unique(pixels, axis=0, return_counts=True)
+        dominant_color = tuple(unique[np.argmax(counts)])  # (R, G, B)
+
                 
         # ----------------------------
         # 6. Construir infor_obj
@@ -498,20 +704,24 @@ class ChessEnvironment(ShowBase):
             "regions_salientes": regiones_salientes,
             "top_region": region_top,
             "center_x": cx,
-            "center_y": cy
+            "center_y": cy,
+            "dominant_color_rgb": dominant_color
+
         }
+
 
         # ----------------------------
         # 7. Imprimir información (debug)
         # ----------------------------
-        '''
+        
         print("\n===== INFO OBJ SALIENCE =====")
         print(f"Top region: {region_top}")
         print(f"Saliencia: {region_top['priority']:.3f}")
         print(f"Coordenadas del foco: ({cx}, {cy})")
         print(f"Regiones salientes detectadas: {len(regiones_salientes)}")
+        print(f"Color promedio detectado: {str(dominant_color)}")
         print("================================\n")
-        '''
+        
         # ----------------------------
         # 8. Visualización
         # ----------------------------
@@ -696,6 +906,41 @@ class ChessEnvironment(ShowBase):
         return "; ".join(visible_apples)
     '''
 
+
+
+    def set_num_element_relevant(self, new_value):
+        """Modifica el valor de 'num' en numElementRelevant y lo guarda en el archivo JSON."""
+        # 1. Leer JSON actual
+        with open(self.thresholds_path, "r") as f:
+            data = json.load(f)
+
+        # 2. Cambiar el valor deseado
+        data["numElementRelevant"]["num"] = str(new_value)
+
+        # 3. Guardar nuevamente
+        with open(self.thresholds_path, "w") as f:
+            json.dump(data, f, indent=2)
+
+        return True
+    
+    def set_ColorPriority(self, color, new_value):
+        """Modifica el valor de 'priority' del color indicado."""
+        
+        with open(self.thresholds_path, "r") as f:
+            data = json.load(f)
+
+        if color not in data:
+            raise ValueError(f"Color '{color}' no existe en thresholds.json")
+
+        data[color]["priority"] = str(new_value)
+
+        with open(self.thresholds_path, "w") as f:
+            json.dump(data, f, indent=2)
+
+        return True
+
+
+
     #Conque solo una parte aparezca de la manzana :)
 
     def get_visible_apples(self):
@@ -705,15 +950,23 @@ class ChessEnvironment(ShowBase):
         agent_forward = self.agent.model.getQuat(self.render).getForward()
 
         fov = math.radians(60)
-        max_dist = 10.0
+        max_dist = 20.0
 
         for apple in self.apples:
+            # Proteger acceso a .model (NodePath) si apple es un dict
+            try:
+                bounds = apple.model.getBounds()
+                center = bounds.getCenter()
+                radius = bounds.getRadius()
+                center_world = apple.model.getPos(self.render)
+            except AttributeError:
+                # Si es dict, usar la posición almacenada
+                if isinstance(apple, dict) and "pos" in apple:
+                    center_world = Vec3(*apple["pos"])
+                    radius = 0.5  # valor por defecto
+                else:
+                    continue  # saltar si no es compatible
 
-            bounds = apple.model.getBounds()
-            center = bounds.getCenter()
-            radius = bounds.getRadius()
-
-            center_world = apple.model.getPos(self.render)
             vec = center_world - agent_pos
             distance = vec.length()
 
@@ -726,48 +979,117 @@ class ChessEnvironment(ShowBase):
             if dot < -radius / distance:
                 continue
 
-            dot = agent_forward.dot(vec_norm)
-
-            # Clamp para evitar math domain error
             dot = max(-1.0, min(1.0, dot))
-
-            if dot < -radius / distance:
-                continue
-
-            # Clamp del radio angular
-            ratio = radius / distance
-            ratio = max(-1.0, min(1.0, ratio))
-
+            ratio = max(-1.0, min(1.0, radius / distance))
             angle_to_center = math.acos(dot)
             angular_radius = math.asin(ratio)
 
-
             if angle_to_center <= fov / 2 + angular_radius:
-
-                # Obtener posición usando Panda3D
-                pos = apple.model.getPos(self.render)
-
-                visible_apples.append({
-                    "color": [
+                # Obtener color
+                try:
+                    color = [
                         apple.color.x,
                         apple.color.y,
                         apple.color.z,
                         apple.color.w
-                    ],
-                    "categoria": apple.categoria,
-                    "funcionalidad": apple.funcionalidad,
-                    "pos": [ pos.x, pos.y, pos.z ]
-                })
+                    ]
+                except AttributeError:
+                    color = apple.get("color", [1,1,1,1])
 
-        import json
+                try:
+                    pos = apple.model.getPos(self.render)
+                    pos_list = [pos.x, pos.y, pos.z]
+                except AttributeError:
+                    pos_list = apple.get("pos", [0,0,0])
+
+                visible_apples.append({
+                    "distance": distance,
+                    "color": color,
+                    "categoria": getattr(apple, "categoria", "1"),
+                    "funcionalidad": getattr(apple, "funcionalidad", "alimento"),
+                    "pos": pos_list
+                })
 
         if not visible_apples:
             return json.dumps({"visible": False, "apples": []})
 
+        visible_apples.sort(key=lambda a: a["distance"])
         return json.dumps({"visible": True, "apples": visible_apples})
-
-
     
+    def avoid_enemy_agent(self):
+        self.agent.move_to_target(2, 2, 0.3)
+
+
+
+    def return_sensors_information(self):
+            import json
+
+            # Reutilizar get_visible_apples()
+            try:
+                visibles_json = json.loads(self.get_visible_apples())
+            except Exception as e:
+                print("Error obteniendo manzanas visibles:", e)
+                visibles_json = {"visible": False, "apples": []}
+
+            # Inventario
+            inventory = {"count": len(self.agent.inventory)}
+
+            if self.numThresholds == 0:
+                info_objeto = {
+                "x": None,  
+                "y": None,
+                "radio": None,
+                "color": None,
+                "priority": 0.0}
+                self.ultimo_json_foco = json.dumps(info_objeto)
+        
+                important_apple = json.loads(self.ultimo_json_foco)
+
+            # Manzana importante
+            if self.ultimo_json_foco is None:
+                important_apple = None  # o {}
+            else:
+                # Si está como string, convertir a dict
+                if isinstance(self.ultimo_json_foco, str):
+                    try:
+                        important_apple = json.loads(self.ultimo_json_foco)
+                    except:
+                        important_apple = None
+                else:
+                    important_apple = self.ultimo_json_foco
+
+            # Inventario
+            healthAgent = {"percent": self.agent.health}
+
+            # Inventario
+            energyAgent = {"percent": self.agent.energy}
+
+            # energySpentPerPoint
+            energySpendAgent = {"total": self.agent.energy_spent}
+
+            # Combinar todo
+            sensors_info = {
+            "inventory": inventory,
+            "visible_apples": visibles_json,
+            "important_apple": important_apple,
+            "healthAgent": healthAgent,
+            "energyhAgent": energyAgent,
+            "energySpendAgent": energySpendAgent,
+            "energyPerBallPerPoint": {
+                "blue": {
+                    "num": self.agent.numBallBluePerPointF,
+                    "total": self.agent.energyPerBallBluePerPoint
+                },
+                "yellow": {
+                    "num": self.agent.numPerBallYellowPerPointF,
+                    "total": self.agent.energyPerBallYellowPerPoint
+                }
+            }
+}
+
+
+            return json.dumps(sensors_info)
+            
 
     # -------------------------------
     # TCP Server -Java
@@ -845,12 +1167,13 @@ class ChessEnvironment(ShowBase):
             return pos_info
         
         elif cmd == "ADD_APPLE_RETURN_ALL_APPLES":
-           # Crear manzana roja por defecto
+            # Crear manzana roja por defecto
             # Selecciona color aleatorio: rojo, verde o azul
             color = choice([
                 Vec4(1, 0, 0, 1),  # rojo
                 Vec4(0, 1, 0, 1),  # verde
                 Vec4(0, 0, 1, 1),  # azul
+                Vec4(1, 1, 0, 1),  # Amarilla
             ])
             x, y = randint(0, self.grid_size - 1), randint(0, self.grid_size - 1)
             apple = self.add_apple(color, x=x, y=y)  # Añadir nueva manzana
@@ -875,8 +1198,11 @@ class ChessEnvironment(ShowBase):
             return "Error: faltan coordenadas"
         
         elif cmd == "GET_VISIBLE_APPLES":
-            visible_apples = self.get_visible_apples()
-            return visible_apples
+            try:
+                return self.get_visible_apples()
+            except Exception as e:
+                print("Error en GET_VISIBLE_APPLES:", e)
+                return []
         
         elif cmd == "GET_IMPORTANT_APPLE":
             if self.ultimo_json_foco is None:
@@ -884,6 +1210,23 @@ class ChessEnvironment(ShowBase):
 
             return self.ultimo_json_foco
         
+        elif cmd == "GET_INVENTARIO":
+
+            return json.dumps({
+                "count": len(self.agent.inventory)
+            })
+        
+        elif cmd == "GET_SENSORS_INFORMATION":
+            try:
+                return self.return_sensors_information()
+            except Exception as e:
+                print("Error en GET_SENSORS_INFORMATION:", e)
+                return json.dumps({
+                    "inventory": {"count": 0},
+                    "visible_apples": {"visible": False, "apples": []},
+                    "importantSETCOLORPRIORTY_apple": None
+                })
+    
         elif cmd == "GET_CAMERA_FRAME":
             self.pending_frame_request = True
             # Esperar a que el hilo principal capture el frame
@@ -898,15 +1241,49 @@ class ChessEnvironment(ShowBase):
         elif cmd == "STOP_TURN_LEFT":
             self.agent.set_turn("left", False)
             return "Stopped turning left"
+        
+        elif cmd == "SET_TURN_SPEED":
+            try:
+                new_speed = float(parts[1])
+                self.agent.set_turn_speed(new_speed)
+                return f"Turn speed updated to {new_speed}"
+            except:
+                return "Error: use SET_TURN_SPEED <float>"
 
+                
+        elif cmd == "NUMBER_RELEVANT_ITEMS":
+            try:
+                num = int(parts[1])
+                self.set_num_element_relevant(num)
+                return f"Numero relevante actualizado a {num}"
+            except:
+                return "Error: formato incorrecto en NUMBER_RELEVANT_ITEMS"
+        
+        elif cmd == "SETCOLORPRIORTY":
+            try:
+                color = parts[1]      # red, green, blue, orange
+                new_value = parts[2]  # 0.8, 1.0, 0.5...
 
+                self.set_ColorPriority(color, new_value)
+                return f"Prioridad de {color} actualizada a {new_value}"
+            except Exception as e:
+                return f"Error en SETCOLORPRIORTY: {e}"
 
-        elif cmd == "THROW_BLUE":
+        elif cmd == "FEEDHAPPY":
             # Llama al método del agente para arrojar la bola azul
-            self.agent.feedHappy(self.happy_agent, drop_callback=self.handle_drop_blue_ball)
-
+            #self.set_num_element_relevant(0)
+            self.agent.feedHappy(self.happy_agent, drop_callback=self.handle_drop_blue_ball)  
+            #self.set_num_element_relevant(1)
+            return "1"
+        
+        elif cmd == "AVOIDENEMYAGENT":
+            print("Comando recibido: AVOIDENEMYAGENT")
+            self.avoid_enemy_agent()
+            print("Complete: AVOIDENEMYAGENT")
+            
         return "Comando no reconocido"
 
 app = ChessEnvironment()
+
 app.start_server()
 app.run()
