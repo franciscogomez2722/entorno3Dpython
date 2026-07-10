@@ -6,6 +6,8 @@ from panda3d.core import Vec3, Vec4, CardMaker, ClockObject
 from direct.task import Task
 from random import choice, randint
 import time
+import csv
+import os
 globalClock = ClockObject.getGlobalClock()
 from direct.interval.IntervalGlobal import Sequence, LerpScaleInterval, LerpColorScaleInterval, Func
 from panda3d.core import Vec3, Vec4
@@ -30,11 +32,27 @@ class Agent:
         self.energyPerBallYellow = 0
         self.numBallBluePerPoint = 0
         self.numPerBallYellowPerPoint = 0
-
+        self.last_detected_urgency = -1
         self.energyPerBallBluePerPoint = 0
         self.energyPerBallYellowPerPoint = 0
         self.numBallBluePerPointF = 0
         self.numPerBallYellowPerPointF = 0
+
+        self.urgencyLeveltoHelp = 0
+
+        #--------------------------------
+        #File to urgancy logs 
+        #-------------------------------
+        self.start_time = time.time()
+
+        os.makedirs("logs", exist_ok=True)
+
+        self.urgency_file = "logs/urgency_events.csv"
+
+        if not os.path.exists(self.urgency_file):
+            with open(self.urgency_file, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["time", "source", "urgency"])
 
         
 
@@ -132,9 +150,23 @@ class Agent:
         # Texto para mostrar inventario (esquina superior izquierda)
         self.inventory_text = OnscreenText(
             text="Inventario: 0/3",
-            pos=(-1.2, 0.95),
+            pos=(-1.3, 0.95),
             scale=0.05,
-            fg=(0, 0, 1, 1),  # Azul
+            fg=(1, 1, 1, 1),  # Azul
+            align=TextNode.A_left,
+            mayChange=True
+        )
+
+
+        self.pinkInventory = []
+        self.max_pinkInventory = 1
+
+        # Texto para mostrar inventario (esquina superior izquierda)
+        self.pinkInventory_text = OnscreenText(
+            text="Pink Inventario: 0/1",
+            pos=(-0.8, 0.95),
+            scale=0.05,
+            fg=(1, 1, 1, 1),  # Azul
             align=TextNode.A_left,
             mayChange=True
         )
@@ -235,6 +267,8 @@ class Agent:
             distance = (agent_pos - apple_pos).length()
 
             # Si está cerca de una fruta
+
+            
             if distance < 0.6:
                 color = apple.getColor()
 
@@ -267,9 +301,36 @@ class Agent:
                 # Bola amarilla → la guarda en el inventario
                 elif color.almostEqual(Vec4(1, 1, 0, 1), 0.1):
                     self.collect_ball(apple, self.apples, "yellow")
+
+                # Bola rosa → la guarda en el inventario rosa
+                elif color.almostEqual(Vec4(1, 0, 0.5, 1), 0.1):
+                    self.collect_pink_ball(apple, self.apples)
                     
 
         return Task.cont
+    
+    def collect_pink_ball(self, apple, apples_list):
+        """Recolecta una bola rosa (máximo una)."""
+
+        if len(self.pinkInventory) >= self.max_pinkInventory:
+            print("Inventario rosa lleno")
+            return
+
+        self.pinkInventory.append({
+            "color": Vec4(1, 0, 0.5, 1),
+            "scale": apple.getScale().x
+        })
+
+        apple.removeNode()
+        apples_list.remove(apple)
+
+        self.update_pink_inventory_text()
+
+        print("Bola rosa recogida")
+
+    def update_pink_inventory_text(self):
+        count = len(self.pinkInventory)
+        self.pinkInventory_text.setText(f"Pink Inventario: {count}/1")
     
     def set_turn(self, direction, value):
         self.turning[direction] = value
@@ -301,10 +362,27 @@ class Agent:
 
         self.life_spent_hud.setText(
             f"Life Spent: {round(self.total_life_spent)}"
-)
+    )
 
+    def update_urgency(self, urgency):
+        
+        self.urgencyLeveltoHelp = urgency
+        print("Urgency --------- "+str(self.urgencyLeveltoHelp))
 
-    
+        if urgency != self.last_detected_urgency:
+
+            elapsed = time.time() - self.start_time
+
+            with open(self.urgency_file, "a", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow([
+                    round(elapsed,2),
+                    "MAIN_AGENT",
+                    urgency
+                ])
+
+            self.last_detected_urgency = urgency
+
 
     def drop_blue_ball(self):
         """Suelta la última bola azul del inventario frente al agente."""
@@ -329,6 +407,31 @@ class Agent:
         else:
             print("No hay bolas azules en el inventario")
             return None
+        
+    def drop_pink_ball(self):
+        """Arroja la bola rosa con valor 9."""
+
+        if len(self.pinkInventory) == 0:
+            print("No hay bola rosa")
+            return None, None
+
+        ball_data = self.pinkInventory.pop()
+
+        self.update_pink_inventory_text()
+
+        ball = self.loader.loadModel("models/misc/sphere")
+        ball.reparentTo(self.render)
+        ball.setColor(ball_data["color"])
+        ball.setScale(ball_data["scale"])
+
+        agent_pos = self.model.getPos()
+        forward = self.model.getQuat().getForward()
+        drop_pos = agent_pos + forward * 1.0
+        ball.setPos(drop_pos)
+
+        print("Bola rosa arrojada")
+
+        return ball
     
     def collect_ball(self, apple, apples_list, color_name):
         """Agrega una bola al inventario si hay espacio, según su color."""
@@ -562,4 +665,52 @@ class Agent:
 
         self.taskMgr.add(throw_balls_task, f"throw_balls_{id(self)}")
 
+    def feedWeakAgent(self, weakAgent, stop_distance=1.5, initial_wait=2.0, drop_callback=None):
+        """
+        Se acerca al WeakAgent y le entrega una bola rosa.
+        """
 
+        weak_pos = weakAgent.getPos()
+
+        # 1. Girar hacia el WeakAgent
+        self.model.lookAt(weakAgent.model)
+
+        # 2. Calcular dónde detenerse
+        direction = weak_pos - self.model.getPos()
+        distance = direction.length()
+
+        if distance > stop_distance:
+            direction.normalize()
+            target_pos = weak_pos - direction * stop_distance
+            self.move_to_target(target_pos.x, target_pos.y, target_pos.z)
+
+        # 3. Esperar a llegar y lanzar la bola rosa
+        def throw_pink_ball_task(task):
+
+            # Esperar a que termine de caminar
+            if self.target_pos is not None:
+                return Task.cont
+
+            if not hasattr(task, "elapsed"):
+                task.elapsed = 0.0
+            else:
+                task.elapsed += globalClock.getDt()
+
+            # Espera antes de lanzar
+            if task.elapsed < initial_wait:
+                return Task.cont
+
+            # Si no tiene bola rosa termina
+            if len(self.pinkInventory) == 0:
+                return Task.done
+
+            # Arrojar la bola rosa
+            if drop_callback:
+                drop_callback()
+
+            return Task.done
+
+        self.taskMgr.add(
+            throw_pink_ball_task,
+            f"feed_weak_agent_{id(self)}"
+        )

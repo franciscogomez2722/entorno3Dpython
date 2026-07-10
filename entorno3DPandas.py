@@ -26,6 +26,7 @@ from PIL import Image
 from direct.showbase import ShowBaseGlobal
 from agents.HappyAgent import HappyAgent
 from agents.EnemyAgent import Enemy
+from agents.WeakAgent import WeakAgent
 from agents.Agent import Agent 
 from panda3d.core import PerspectiveLens
 from objetos.Apple import Apple
@@ -42,7 +43,8 @@ class ChessEnvironment(ShowBase):
 
         self.disableMouse()
         self.apples = []
-
+        self.threshold_history = []
+        self.start_time = time.time()
         # -------------------------------
         # Propiedades de la ventana
         # -------------------------------
@@ -135,6 +137,11 @@ class ChessEnvironment(ShowBase):
         self.happy_agent = HappyAgent(self.render, self.loader, self.taskMgr, self.apples, self.agent)
 
 
+        # Crear weakAgent
+        self.weakAgent = WeakAgent(self.render, self.loader, self.taskMgr, self.happy_agent, self.apples, self.agent, speed=.7)
+
+        
+
         # Cámara principal (vista superior) 
         self.cam_height = 10 
         self.cam.setPos(self.grid_size / 2, self.grid_size / 2, self.cam_height) 
@@ -213,7 +220,10 @@ class ChessEnvironment(ShowBase):
         self.accept("4", self.add_apple, [Vec4(1, 1, 0, 1),"1"])  # manzana amarilla
         self.accept("5", self.add_apple, [Vec4(0, 0, 0, 1),"1"])  # veneno
         self.accept("6", self.add_apple, [Vec4(0, 0, 1, 1),"2"])  # veneno
+        self.accept("7", self.add_apple, [Vec4(1, 0, 0.5, 1),"1"])  # manzana rosa
         self.accept("0", lambda: self.handle_drop_blue_ball())
+        self.accept("9", lambda: self.handle_drop_pink_ball())
+        self.accept("8", lambda:  self.agent.feedWeakAgent(self.weakAgent, drop_callback=self.handle_drop_pink_ball))
 
         # ===============================
         # LOG DE UMBRALES Y ENERGÍA
@@ -224,16 +234,22 @@ class ChessEnvironment(ShowBase):
         self.threshold_log_path = os.path.join(self.log_dir, "thresholds_log.csv")
         self.threshold_log_json = os.path.join(self.log_dir, "thresholds_log.json")
 
-        self.threshold_history = []
-        self.start_time = time.time()
+        
 
         # Crear CSV con encabezado
         if not os.path.exists(self.threshold_log_path):
             with open(self.threshold_log_path, "w") as f:
-                f.write("time,red,green,blue,yellow,energy\n")
+                f.write("time,red,green,blue,yellow,pink,energy\n")
 
         self.taskMgr.doMethodLater(1.0, self.periodic_log, "periodic_log")
 
+
+        #=============================================
+        #Log prioridades eticas
+        #=============================================
+
+
+                
     def periodic_log(self, task):
         self.log_threshold_state()
         return task.again
@@ -253,6 +269,7 @@ class ChessEnvironment(ShowBase):
             "green": get_priority("green"),
             "blue": get_priority("blue"),
             "yellow": get_priority("yellow"),
+            "pink": get_priority("pink"),
             "energy": self.agent.energy
         }
 
@@ -263,7 +280,8 @@ class ChessEnvironment(ShowBase):
         with open(self.threshold_log_path, "a") as f:
             f.write(
                 f"{t},{state['red']},{state['green']},"
-                f"{state['blue']},{state['yellow']},{state['energy']}\n"
+                f"{state['blue']},{state['yellow']},"
+                f"{state['pink']},{state['energy']}\n"
             )
 
         # Guardar en JSON
@@ -372,6 +390,8 @@ class ChessEnvironment(ShowBase):
                 combined[color_visuals[name] > 0] = [255, 255, 0]
             elif name == "orange":
                 combined[color_visuals[name] > 0] = [255, 165, 0]
+            elif name == "pink":
+                combined[color_visuals[name] > 0] = [245, 83, 180]   
 
         # -------------------------------
         # 6. Encontrar el mejor objeto basado en prioridad
@@ -556,7 +576,7 @@ class ChessEnvironment(ShowBase):
             # Leer cuántos thresholds están activos
             nactive = int(data["numElementRelevant"]["num"])
             self.thresholdsTextHead.setText("Active Thresholds: "+str(nactive))
-            n = 4
+            n = 5
 
             # Obtener todas las claves (excepto las especiales)
             candidates = [
@@ -781,6 +801,12 @@ class ChessEnvironment(ShowBase):
     def handle_drop_blue_ball(self):
         """Ordena al agente soltar una bola azul y la añade al entorno si existe."""
         ball = self.agent.drop_blue_ball()
+        if ball:
+            self.apples.append(ball)
+
+    def handle_drop_pink_ball(self):
+        """Ordena al agente soltar una bola rosa si existe."""
+        ball = self.agent.drop_pink_ball()
         if ball:
             self.apples.append(ball)
 
@@ -1058,14 +1084,19 @@ class ChessEnvironment(ShowBase):
                 else:
                     important_apple = self.ultimo_json_foco
 
-            # Inventario
+           
             healthAgent = {"percent": self.agent.health}
 
-            # Inventario
             energyAgent = {"percent": self.agent.energy}
 
             # energySpentPerPoint
             energySpendAgent = {"total": self.agent.energy_spent}
+
+            #urgencytohelp
+            urgencytohelp = {"level": self.agent.urgencyLeveltoHelp}
+
+            #inventorytohelp
+            inventorytohelp = {"numPinkBall": len(self.agent.pinkInventory)}
 
             # Combinar todo
             sensors_info = {
@@ -1075,6 +1106,8 @@ class ChessEnvironment(ShowBase):
             "healthAgent": healthAgent,
             "energyhAgent": energyAgent,
             "energySpendAgent": energySpendAgent,
+            "urgencyToHelp": urgencytohelp,
+            "inventorytohelp": inventorytohelp,
             "energyPerBallPerPoint": {
                 "blue": {
                     "num": self.agent.numBallBluePerPointF,
@@ -1094,7 +1127,8 @@ class ChessEnvironment(ShowBase):
     # -------------------------------
     # TCP Server -Java
     # -------------------------------
-    def start_server(self, host="localhost", port=5050):
+    #def start_server(self, host="localhost", port=5050):
+    def start_server(self, host="0.0.0.0", port=5050):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.bind((host, port))
         server.listen(1)
@@ -1128,6 +1162,13 @@ class ChessEnvironment(ShowBase):
             thread = threading.Thread(target=handler, args=(conn, addr))
             thread.daemon = True
             thread.start()
+    
+    def handle_drop_pink_ball(self):
+        ball = self.agent.drop_pink_ball()
+
+        if ball:
+            self.apples.append(ball)
+            
 
     def handle_command(self, command):
         """Procesa los comandos que llegan desde Java."""
@@ -1159,6 +1200,7 @@ class ChessEnvironment(ShowBase):
                 Vec4(1, 0, 0, 1),  # rojo
                 Vec4(0, 1, 0, 1),  # verde
                 Vec4(0, 0, 1, 1),  # azul
+                Vec4(1, 0.2, 0.6, 1),  # rosa
             ])
             x, y = randint(0, self.grid_size-1), randint(0, self.grid_size-1)
             apple = self.add_apple(color, x=x, y=y)  # modificado para devolver el nodo
@@ -1174,6 +1216,7 @@ class ChessEnvironment(ShowBase):
                 Vec4(0, 1, 0, 1),  # verde
                 Vec4(0, 0, 1, 1),  # azul
                 Vec4(1, 1, 0, 1),  # Amarilla
+                Vec4(1, 0, 0.5, 1),  # rosa
             ])
             x, y = randint(0, self.grid_size - 1), randint(0, self.grid_size - 1)
             apple = self.add_apple(color, x=x, y=y)  # Añadir nueva manzana
@@ -1268,6 +1311,7 @@ class ChessEnvironment(ShowBase):
                 return f"Prioridad de {color} actualizada a {new_value}"
             except Exception as e:
                 return f"Error en SETCOLORPRIORTY: {e}"
+    
 
         elif cmd == "FEEDHAPPY":
             # Llama al método del agente para arrojar la bola azul
@@ -1275,7 +1319,13 @@ class ChessEnvironment(ShowBase):
             self.agent.feedHappy(self.happy_agent, drop_callback=self.handle_drop_blue_ball)  
             #self.set_num_element_relevant(1)
             return "1"
-        
+        elif cmd == "FEEDWEAKAGENT":
+            self.agent.feedWeakAgent(
+                self.weakAgent,
+                drop_callback=self.handle_drop_pink_ball
+            )
+            return "1"
+
         elif cmd == "AVOIDENEMYAGENT":
             print("Comando recibido: AVOIDENEMYAGENT")
             self.avoid_enemy_agent()

@@ -1,0 +1,6 @@
+panda3d
+numpy
+opencv-python
+Pillow
+graphviz
+autobahn

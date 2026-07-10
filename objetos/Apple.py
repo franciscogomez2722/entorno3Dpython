@@ -14,7 +14,7 @@ class Apple:
             self.funcionalidad = "alimento"
             self.forma = "esfera"
             # Crear el modelo 3D
-            self.model = loader.loadModel("models/smiley")
+            self.model = loader.loadModel("models/misc/sphere")
             self.model.reparentTo(render)
             self.model.setColor(color)
             self.model.setScale(0.2)
