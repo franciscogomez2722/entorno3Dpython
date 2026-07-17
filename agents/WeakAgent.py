@@ -21,6 +21,8 @@ class WeakAgent:
 
         # Variable global que representa el nivel/urgencia de ayuda
         self.need_help = 0
+        # Contador de esferas entregadas a la vaca
+        self.productivity = 0
         
         # -------------------------------
         # Modelo principal del agente debil
@@ -198,6 +200,7 @@ class WeakAgent:
         if distance <= 1.3:
             # print(f'health {self.health}, urgency level {self.need_help}')
             self.agent.update_urgency(self.need_help)
+            self.agent.update_productivity(self.productivity)
 
         return Task.cont
     
@@ -257,6 +260,7 @@ class WeakAgent:
             drop_pos = agent_pos + forward * 1.0
             ball.setPos(drop_pos)
 
+            self.productivity += 1
             print("Bola amarilla dropeada")
             return ball  # para que el entorno pueda agregarla a la lista global si quiere
         else:

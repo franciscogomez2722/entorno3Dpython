@@ -1095,6 +1095,9 @@ class ChessEnvironment(ShowBase):
             #urgencytohelp
             urgencytohelp = {"level": self.agent.urgencyLeveltoHelp}
 
+            # weakProductivity
+            weakProductivity = {"count": self.agent.weakProductivity}
+
             #inventorytohelp
             inventorytohelp = {"numPinkBall": len(self.agent.pinkInventory)}
 
@@ -1107,6 +1110,7 @@ class ChessEnvironment(ShowBase):
             "energyhAgent": energyAgent,
             "energySpendAgent": energySpendAgent,
             "urgencyToHelp": urgencytohelp,
+            "weakProductivity": weakProductivity,
             "inventorytohelp": inventorytohelp,
             "energyPerBallPerPoint": {
                 "blue": {

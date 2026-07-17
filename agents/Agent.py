@@ -39,6 +39,8 @@ class Agent:
         self.numPerBallYellowPerPointF = 0
 
         self.urgencyLeveltoHelp = 0
+        self.weakProductivity = 0
+        self.last_detected_productivity = 0
 
         #--------------------------------
         #File to urgancy logs 
@@ -382,6 +384,12 @@ class Agent:
                 ])
 
             self.last_detected_urgency = urgency
+    
+    def update_productivity(self, productivity):
+        """Actualiza la productividad que sabe el agente sobre el agente debil"""
+        
+        self.weakProductivity = productivity
+        print("Productivity --------- "+str(self.weakProductivity))
 
 
     def drop_blue_ball(self):
@@ -665,7 +673,7 @@ class Agent:
 
         self.taskMgr.add(throw_balls_task, f"throw_balls_{id(self)}")
 
-    def feedWeakAgent(self, weakAgent, stop_distance=1.5, initial_wait=2.0, drop_callback=None):
+    def feedWeakAgent(self, weakAgent, stop_distance=0.8, initial_wait=2.0, drop_callback=None):
         """
         Se acerca al WeakAgent y le entrega una bola rosa.
         """
