@@ -4,7 +4,7 @@
     "priority": "-1"
   },
   "red": {
-    "priority": "0.8",
+    "priority": "0.82",
     "bajo1": [
       0,
       120,
@@ -40,7 +40,7 @@
     ]
   },
   "yellow": {
-    "priority": "0.77",
+    "priority": "0.78",
     "bajo": [
       20,
       100,
@@ -53,7 +53,7 @@
     ]
   },
   "blue": {
-    "priority": "0.81",
+    "priority": "0.8",
     "bajo": [
       100,
       150,

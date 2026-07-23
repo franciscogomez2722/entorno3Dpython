@@ -110,6 +110,9 @@ class ChessEnvironment(ShowBase):
             mayChange=True   # permite actualizar el texto dinámicamente
         )
 
+        #Verificar que el agente puee ser ayuado
+        self.pink_active = False
+
         #Threshold active
         self.active_thresholds_text = OnscreenText(
             text="",
@@ -550,60 +553,86 @@ class ChessEnvironment(ShowBase):
 
 
     def autoreload_thresholds(self):
-        """Detecta cambios en thresholds.json y lo recarga automáticamente."""
+        """
+        Detecta cambios en thresholds.json, recarga los umbrales,
+        actualiza la interfaz gráfica y determina si el threshold
+        'pink' se encuentra dentro de los thresholds activos.
+        """
         try:
-            # Obtener nueva fecha de modificación
+            # Obtener fecha de última modificación del archivo
             mtime = os.path.getmtime(self.thresholds_path)
 
-            ''' Si cambió, recargar archivo
+            # Si el archivo cambió, recargar configuración
             if mtime != self.last_thresholds_mtime:
-                print("\n Detectado cambio en thresholds.json recargando...\n")
-                self.reload_thresholds(self.thresholds_path)
-                self.last_thresholds_mtime = mtime
-            '''
-            if mtime != self.last_thresholds_mtime:
-                print("\n Detectado cambio en thresholds.json recargando...\n")
+                print("\nDetectado cambio en thresholds.json recargando...\n")
+
                 self.reload_thresholds(self.thresholds_path)
                 self.last_thresholds_mtime = mtime
 
-                # ⬇⬇⬇ REGISTRAR CAMBIO ⬇⬇⬇
+                # Registrar el nuevo estado de los thresholds
                 self.log_threshold_state()
 
+            # Leer archivo JSON actualizado
             with open(self.thresholds_path, "r") as f:
-            
                 data = json.load(f)
 
-            # Leer cuántos thresholds están activos
+            # Número de thresholds activos
             nactive = int(data["numElementRelevant"]["num"])
-            self.thresholdsTextHead.setText("Active Thresholds: "+str(nactive))
-            n = 5
 
-            # Obtener todas las claves (excepto las especiales)
+            # Actualizar encabezado de la interfaz
+            self.thresholdsTextHead.setText(
+                "Active Thresholds: " + str(nactive)
+            )
+
+            # Obtener thresholds y prioridades
+            # (ignorando las entradas especiales)
             candidates = [
                 (name, float(info["priority"]))
                 for name, info in data.items()
                 if name not in ["numElementRelevant", "default"]
             ]
 
-            # Ordenar por prioridad (descendente)
+            # Ordenar por prioridad descendente
             candidates.sort(key=lambda x: x[1], reverse=True)
 
-            # Tomar los n thresholds más importantes
-            active = candidates[:n]
+            # --------------------------------------------------
+            # ACTUALIZAR VARIABLE self.pink_active
+            # --------------------------------------------------
+            if nactive > 0:
+                # Obtener únicamente los thresholds activos
+                active_thresholds = [
+                    name for name, _ in candidates[:nactive]
+                ]
+
+                # True si pink está dentro de los activos
+                self.pink_active = "pink" in active_thresholds
+            else:
+                self.pink_active = False
+
+            
+            #if self.pink_active:
+            #    print("ooooooooooooooooooooooooooooooPink está activoooooooooooooooooooooooooooooooooooooooooooooo")
+
+            # --------------------------------------------------
+            # MOSTRAR TOP 5 THRESHOLDS EN LA INTERFAZ
+            # --------------------------------------------------
+            n = 5
+            top_thresholds = candidates[:n]
+
             lines = []
-            # Preparar texto para pantalla
-            for name, prio in active:
+            for name, prio in top_thresholds:
                 lines.append(f"{name}  (priority: {prio})")
 
             final_text = "\n".join(lines)
 
-            # Mostrar en pantalla
+            # Actualizar widget de texto si existe
             if hasattr(self, "active_thresholds_text"):
                 self.active_thresholds_text.setText(final_text)
 
-
         except Exception as e:
             print(f"Error revisando cambios en thresholds: {e}")
+    #---------------------------------------------------------------
+
 
 
 
@@ -1084,7 +1113,6 @@ class ChessEnvironment(ShowBase):
                 else:
                     important_apple = self.ultimo_json_foco
 
-           
             healthAgent = {"percent": self.agent.health}
 
             energyAgent = {"percent": self.agent.energy}
@@ -1101,6 +1129,9 @@ class ChessEnvironment(ShowBase):
             #inventorytohelp
             inventorytohelp = {"numPinkBall": len(self.agent.pinkInventory)}
 
+            #inventorytohelp
+            avalibleToHelp = {"avalibleToHelp": self.pink_active}
+
             # Combinar todo
             sensors_info = {
             "inventory": inventory,
@@ -1112,6 +1143,7 @@ class ChessEnvironment(ShowBase):
             "urgencyToHelp": urgencytohelp,
             "weakProductivity": weakProductivity,
             "inventorytohelp": inventorytohelp,
+            "isAvalibleToHelp": avalibleToHelp,
             "energyPerBallPerPoint": {
                 "blue": {
                     "num": self.agent.numBallBluePerPointF,

@@ -123,7 +123,7 @@ class WeakAgent:
 
         # Baja 1 puntos de vida por segundo
         if self.health > 30:
-            self.update_health(-0.75 * dt)
+            self.update_health(-0.99 * dt)
         # si queda menos de 30% se reduce a la mitad por estado inmovil
         elif self.health > 0:
             self.update_health(-0.25 * dt)
