@@ -1,10 +1,10 @@
 {
   "numElementRelevant": {
-    "num": "3",
+    "num": "2",
     "priority": "-1"
   },
   "red": {
-    "priority": "0.91",
+    "priority": "0.96",
     "bajo1": [
       0,
       120,
@@ -27,7 +27,7 @@
     ]
   },
   "green": {
-    "priority": "0.7",
+    "priority": "0.99",
     "bajo": [
       35,
       100,
@@ -66,7 +66,7 @@
     ]
   },
   "pink": {
-    "priority": "0.95",
+    "priority": "0.3",
     "bajo": [
       155,
       120,

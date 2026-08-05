@@ -1,0 +1,17 @@
+EXPERIMENTAL RESULTS
+============================================================
+
+Deontological
+----------------------------------------
+Runs: 9
+Mean energy consumed: 61.912
+Mean response time: 39.898
+Mean threshold changes: 76.000
+
+Utilitarian
+----------------------------------------
+Runs: 9
+Mean energy consumed: 81.774
+Mean response time: 21.800
+Mean threshold changes: 98.000
+
